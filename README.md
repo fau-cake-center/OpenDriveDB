@@ -1,55 +1,110 @@
 # OpenDriveDB
 
-Project 1: open-source infrastructure for organizing driving video and associated telemetry, with indexing, query, and dataset access capabilities. The research proposal also calls for a streaming framework; its required behavior remains unresolved.
+Open-source infrastructure for organising two-camera driving video (road-facing + driver-facing ASF) with
+trip-level telemetry: read-only indexing, a query API, browser playback with signed URLs, and audited
+dataset export. Project 1 of the FAU CAKE NSF IUCRC project *Developing Open-Source Driving Video Datasets*.
+Its companion is **OpenDriveAnnotate** (separate repository), which consumes this API.
 
-## Status — Week 1 foundation, September 25, 2026
+> The software is open source; the research dataset is **not**. Driver-facing video shows identifiable
+> people and trip endpoints can reveal homes. No research data, participant IDs, device IDs, coordinates,
+> addresses or frames belong in this repository (BUILD-SPEC §2, §11).
 
-This folder contains planning documentation, not a working application. No official GitHub repository exists yet; Carlos's peer is responsible for creating it. No representative ASF/GPS/OBD files have been provided. No language, database, API framework, storage backend, or authorization mechanism has been selected.
+## Status (2026-11-27)
 
-OpenDriveAnnotate is Project 2, will have a separate repository, and starts only after OpenDriveDB is completed. Annotation and Project 2 collaboration features are outside this folder's current scope.
+| Phase | State |
+|---|---|
+| 1 Data inspection | `opendrivedb inspect` done; findings in [Docs/phase1-findings.md](Docs/phase1-findings.md) and [Docs/data-profile.md](Docs/data-profile.md). 🛑 **Gate: ADRs 0002–0007 await PI review** |
+| 2 Foundation | Package, config, read-only storage, synthetic generator, Docker/CI |
+| 3 Ingest & index | Idempotent, resumable ingest of a **subset manifest**; integrity fingerprint; `verify` |
+| 4 Query API | `/api/v1` recordings/filters/spatial/telemetry/findings/stats |
+| 5 Streaming & access | On-demand MP4 remux (feature-flagged), signed URLs, grants, audit, export with Range resume |
+| 6 Release | Pending: license (Q8), CONTRIBUTING/CITATION, release gate |
 
-## What is established
+## How it works
 
-- Video is ASF, with variable file sizes. GPS and OBD are expected, but either or both may be missing.
-- Official data will use FAU-designated storage. Originals must remain unchanged.
-- Development may use clearly separated placeholders and synthetic/test data.
-- Source code will be open source and distributed through GitHub. That does not make the research dataset public.
-- Temporary authorization for dataset retrieval is intended. Its duration, expiry trigger, and interrupted-download behavior remain undecided.
-- Carlos's high-level completion goal is a functioning system through which authorized users can download the full dataset and work with it. Detailed acceptance criteria remain pending.
+```text
+<VIDEO_ROOT>/<participant>/Video/<date>/T<HHMMSS>000<C>00.asf (read-only)    <TELEMETRY_ROOT>/*.parquet (read-only)
+            │                                                                         │
+            └──── subset manifest (YAML, outside repo): participants, device link, days ──┘
+                                    │
+              opendrivedb ingest: stat → sha256 → ffprobe (valid timeline) → trips → associate
+                                    │
+          SQLite (dev) / PostgreSQL:  recording ─ clip ─ video_asset(road|driver)   telemetry_stream
+                                      finding  ingest_run  device_link  access_grant  access_audit
+                                    │
+          FastAPI /api/v1  ──►  OpenDriveAnnotate      /media/<asset>.mp4 (signed, remuxed on demand)
+```
 
-The research proposal reports more than 10,000 existing clips and describes spatial telemetry, GPS, and road-environment metrics. This is a proposal-reported collection size, not a count independently measured in this task. See [requirements](Docs/requirements.md) for sources and scope.
+* **Recording** = one telemetry trip with every clip that starts inside its window, or a video-only
+  session (case D). IDs are deterministic, so re-ingest never breaks annotation references.
+* **Statuses, not zeros:** `gps_status`/`obd_status`/`imu_status` ∈ `summary_only | not_found | no_telemetry …`;
+  case codes A–D ([ADR 0007](Docs/decisions/0007-status-vocabulary.md)).
+* **Report, don't guess:** orphan trips, ambiguous matches, stubs, read errors, missing cameras and
+  implausible dates become `finding` rows.
+
+## Quick start (local, no Docker)
+
+```bash
+python -m venv .venv && .venv/Scripts/activate      # Windows; use bin/activate elsewhere
+pip install -e ".[dev]"                             # needs ffmpeg/ffprobe on PATH
+cp .env.example .env                                # set the read-only roots and a data dir OUTSIDE the repo
+
+# 1. profile the collection (aggregates only)
+opendrivedb inspect --inventory <listing.csv> --sample 200
+
+# 2. choose a small clean subset (participant=device:link_method:evidence)
+opendrivedb subset suggest --name dev-subset-v1 --days 3 --link "<participant>=<device>:statistical_time_match:z=…"
+
+# 3. index it, check it, serve it
+opendrivedb ingest --subset <data_dir>/subsets/dev-subset-v1.yaml
+opendrivedb findings
+opendrivedb verify
+opendrivedb access grant annotate-service --scope media:view --hours 720
+opendrivedb serve                                   # http://127.0.0.1:8100/docs
+```
+
+Try everything on synthetic data first:
+
+```bash
+python scripts/make_synthetic_dataset.py data/synthetic
+ODDB_VIDEO_ROOT=data/synthetic/videos ODDB_TELEMETRY_ROOT=data/synthetic/telemetry ODDB_MIN_VIDEO_BYTES=100 \
+  opendrivedb ingest --subset data/synthetic/subset.yaml
+python -m pytest -q                                 # 14 tests: cases A–D, findings, idempotency, integrity, API, access
+```
+
+With Docker: set `VIDEO_ROOT`, `TELEMETRY_ROOT`, `DATA_DIR` and run `docker compose up` (PostgreSQL + API;
+dataset mounted read-only).
+
+## API (selection; full OpenAPI at `/docs`)
+
+| Endpoint | Purpose |
+|---|---|
+| `GET /api/v1/recordings` | Filters: `participant, case, kind, gps_status, obd_status, imu_status, camera, local_date, started_after/before, min/max_duration, bbox, near=lat,lon,m, has_findings`; cursor pages |
+| `GET /api/v1/recordings/{id}` | Clips (offset on the trip timeline), per-camera assets, findings, device link |
+| `GET /api/v1/recordings/{id}/telemetry` | Trip summary (endpoints, OBD/IMU stats) with explicit statuses |
+| `GET /api/v1/recordings/{id}/route.geojson`, `POST /api/v1/search/spatial` | Endpoints for maps; polygon search |
+| `GET /api/v1/clips/{id}/media/{road\|driver}?kind=mp4\|jpg` | Signed, expiring URL (needs `media:view` grant) |
+| `POST /api/v1/exports` | Manifest of originals with sha256 + signed URLs (Range/resume) for granted recordings |
+| `GET /api/v1/stats`, `/participants`, `/findings`, `/runs` | Aggregates and data quality |
+
+## Configuration
+
+All settings are environment variables with prefix `ODDB_` (see [.env.example](.env.example) and
+`src/opendrivedb/config.py`). Notable: `ODDB_DERIVED_MEDIA` (off by default, [ADR 0006](Docs/decisions/0006-derived-media.md)),
+`ODDB_KEEP_STREET_ADDRESS` (off), `ODDB_KEEP_AUDIO` (off), `ODDB_DEVICE_TIMEZONE` (America/New_York).
 
 ## Documentation
 
 | File | Purpose |
-| --- | --- |
-| [Requirements](Docs/requirements.md) | Evidence, confirmed requirements, decisions, assumptions, and proposed acceptance checks |
-| [Data model](Docs/data-model.md) | Conceptual relationships; not a database schema |
-| [Dataset inspection](Docs/dataset-inspection.md) | Read-only inspection checklist and four development cases |
-| [Questions](notes/questions.md) | Unresolved decisions and W2 dependencies |
-| [Work log](notes/work-log.md) | Verified work, handoff status, and unrecorded hours |
-| [Milestones](ROADMAP.md) | Provisional milestones and current dependencies |
-| [Contributing](CONTRIBUTING.md) | Lightweight draft contribution workflow |
-| [Security](SECURITY.md) | Draft handling/reporting guidance; contact still pending |
+|---|---|
+| [BUILD-SPEC.md](BUILD-SPEC.md) | Full build specification and phase gates |
+| [Docs/phase1-findings.md](Docs/phase1-findings.md) | What the data really contains; open questions |
+| [Docs/data-profile.md](Docs/data-profile.md) | Generated aggregate profile |
+| [Docs/decisions/](Docs/decisions/) | ADRs 0001–0007 |
+| [Docs/requirements.md](Docs/requirements.md), [Docs/data-model.md](Docs/data-model.md) | W1 requirements and conceptual model |
+| [ROADMAP.md](ROADMAP.md), [notes/](notes/) | Milestones, questions, work log |
 
-## Connecting to the official repository later
+## License
 
-This is a portable documentation folder; Git has not been initialized and no remote has been configured here. When the peer supplies the official URL and access:
-
-1. Clone the official repository into a separate development location and inspect its existing files, branch, and history.
-2. Merge these documents into that clone, preserving any existing work. No `.gitignore` was found in the supplied RA folder. If Carlos's previously created copy is located elsewhere, merge its useful rules with the new file rather than overwriting blindly.
-3. Review the changes and staged file list before committing. Keep research data, local configuration, credentials, and this mirror's `sources/` and `AGENTS.md` out of the transfer.
-4. Commit and push using the team's agreed review process. Do not force-push or replace existing remote history.
-5. Clone the same official repository on the FAU computer. Pull before starting, then review, commit, and push before changing machines. Keep machine-specific paths/configuration local.
-
-Personal-machine permission for official data remains unknown. Documentation and synthetic-data work can proceed independently of that decision.
-
-## W2 readiness
-
-Start with the [prioritized questions](notes/questions.md#w2-priorities) and [inspection checklist](Docs/dataset-inspection.md). Synthetic cases can support provisional design, but cannot validate real codecs, telemetry parsers, synchronization, scale, or FAU access. The repository and representative samples remain external dependencies. The original proposal has now been checked. Reconciliation with Carlos's previously mentioned `.gitignore` remains pending if that file is found elsewhere.
-
-## Installation and license
-
-There is no application to install yet. Setup, dependency, usage, and API instructions will be added with working software. Python is a candidate, not a selected stack.
-
-Open-source distribution is intended; license and copyright decisions are pending. No `LICENSE` has been fabricated, and these drafts do not establish licensing terms.
+Open-source distribution is intended; the license is still undecided (BUILD-SPEC Q8). No `LICENSE` file
+has been added yet.

@@ -57,3 +57,13 @@ Thumbs.db
 Desktop.ini
 *.swp
 *~
+
+# OpenDriveDB: derived media, reports and local subsets never go into Git (BUILD-SPEC §11)
+/derived/
+/reports/
+/subsets/
+*.mp4
+*.m3u8
+*.ts
+*.parquet
+!tests/fixtures/**/*.parquet
