@@ -152,6 +152,8 @@ def run_ingest(
             out.update(readable=False, error=f"stub file ({st.size} bytes)", probe={"stub": True, "size": st.size})
         else:
             meta = probe_video(storage.local_path(w.rel_path), ffprobe=settings.ffprobe)
+            if not meta.readable and "Invalid argument" in (meta.error or ""):
+                raise OSError(22, f"ffprobe I/O error: {meta.error}")  # transient share error -> retry
             # an unreadable probe is not cached (probe=None) so the next run retries it
             out.update(readable=meta.readable, error=meta.error, probe=meta.to_json() if meta.readable else None)
         if hash_files:
