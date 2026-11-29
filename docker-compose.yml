@@ -1,0 +1,34 @@
+# docker compose up  ->  PostgreSQL + OpenDriveDB API on http://localhost:8100
+# The dataset is mounted READ-ONLY. Set VIDEO_ROOT / TELEMETRY_ROOT / DATA_DIR in your shell or .env.
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: oddb
+      POSTGRES_PASSWORD: ${ODDB_PG_PASSWORD:?set ODDB_PG_PASSWORD in .env}
+      POSTGRES_DB: opendrivedb
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U oddb"]
+      interval: 5s
+      retries: 10
+  api:
+    build: .
+    depends_on:
+      db: {condition: service_healthy}
+    env_file: [.env]
+    environment:
+      ODDB_DATABASE_URL: postgresql+psycopg://oddb:${ODDB_PG_PASSWORD:?set ODDB_PG_PASSWORD in .env}@db/opendrivedb
+      ODDB_VIDEO_ROOT: /dataset/videos
+      ODDB_TELEMETRY_ROOT: /dataset/telemetry
+      ODDB_DATA_DIR: /data
+      ODDB_DERIVED_DIR: /data/derived
+      ODDB_SUBSET_FILE: /data/subsets/${ODDB_SUBSET_NAME:-dev-subset-v1}.yaml
+      ODDB_INVENTORY_CSV: ""
+    volumes:
+      - ${VIDEO_ROOT:?set VIDEO_ROOT}:/dataset/videos:ro
+      - ${TELEMETRY_ROOT:?set TELEMETRY_ROOT}:/dataset/telemetry:ro
+      - ${DATA_DIR:?set DATA_DIR}:/data
+    ports: ["127.0.0.1:8100:8100"]
+volumes:
+  pgdata:
