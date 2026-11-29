@@ -9,6 +9,8 @@ import base64
 import datetime as dt
 import hashlib
 import hmac
+import logging
+import secrets
 import time
 from dataclasses import dataclass
 from typing import Protocol
@@ -35,17 +37,45 @@ class AuthProvider(Protocol):
     def authenticate(self, authorization: str | None) -> Subject: ...
 
 
+log = logging.getLogger("opendrivedb.access")
+
+
+def is_placeholder_secret(value: str) -> bool:
+    return not value or "change-me" in value.lower() or "changeme" in value.lower()
+
+
+def effective_signing_key(configured: str) -> str:
+    """The configured HMAC key, or a random per-process key if it is missing or a placeholder.
+
+    A random key is safe (signed URLs simply stop working after a restart) whereas a published default
+    would let anyone forge media URLs.
+    """
+    if is_placeholder_secret(configured) or len(configured) < 32:
+        log.warning("ODDB_SIGNING_KEY is unset, a placeholder or shorter than 32 chars: using a random "
+                    "per-process key (signed URLs will not survive a restart)")
+        return secrets.token_urlsafe(32)
+    return configured
+
+
 class StaticTokenProvider:
     """``ODDB_API_TOKENS="tok1=alice,tok2=annotate-service"``. Development only."""
 
     name = "static"
 
+    MIN_TOKEN_LEN = 16
+
     def __init__(self, spec: str):
         self.tokens: dict[str, str] = {}
         for part in filter(None, (p.strip() for p in spec.split(","))):
             tok, _, subj = part.partition("=")
-            if tok and subj:
-                self.tokens[tok] = subj
+            if not (tok and subj):
+                continue
+            if is_placeholder_secret(tok) or len(tok) < self.MIN_TOKEN_LEN:
+                # never log the token itself
+                log.warning("ignoring weak or placeholder API token for subject %r (need >= %d random chars)",
+                            subj, self.MIN_TOKEN_LEN)
+                continue
+            self.tokens[tok] = subj
 
     def authenticate(self, authorization: str | None) -> Subject:
         if not authorization or not authorization.lower().startswith("bearer "):

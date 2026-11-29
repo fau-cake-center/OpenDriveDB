@@ -5,7 +5,7 @@ services:
     image: postgres:16
     environment:
       POSTGRES_USER: oddb
-      POSTGRES_PASSWORD: ${ODDB_PG_PASSWORD:-oddb-dev-only}
+      POSTGRES_PASSWORD: ${ODDB_PG_PASSWORD:?set ODDB_PG_PASSWORD in .env}
       POSTGRES_DB: opendrivedb
     volumes: [pgdata:/var/lib/postgresql/data]
     healthcheck:
@@ -18,7 +18,7 @@ services:
       db: {condition: service_healthy}
     env_file: [.env]
     environment:
-      ODDB_DATABASE_URL: postgresql+psycopg://oddb:${ODDB_PG_PASSWORD:-oddb-dev-only}@db/opendrivedb
+      ODDB_DATABASE_URL: postgresql+psycopg://oddb:${ODDB_PG_PASSWORD:?set ODDB_PG_PASSWORD in .env}@db/opendrivedb
       ODDB_VIDEO_ROOT: /dataset/videos
       ODDB_TELEMETRY_ROOT: /dataset/telemetry
       ODDB_DATA_DIR: /data

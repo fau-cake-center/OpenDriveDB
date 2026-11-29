@@ -34,6 +34,7 @@ API_VERSION = "0.1.0"
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or get_settings()
+    signing_key = access.effective_signing_key(settings.signing_key)
     app = FastAPI(
         title="OpenDriveDB",
         version=API_VERSION,
@@ -314,7 +315,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if not settings.derived_media:
             raise HTTPException(409, "derived media disabled; browser playback unavailable (BUILD-SPEC Q3)")
         path = f"/media/{a.id}.{kind}"
-        q = access.sign(settings.signing_key, path, sub.id, settings.signed_url_ttl_s)
+        q = access.sign(signing_key, path, sub.id, settings.signed_url_ttl_s)
         access.audit(db, sub.id, "media_url", a.id, request.client.host if request.client else None, True)
         base = str(request.base_url).rstrip("/")
         return S.MediaUrl(url=f"{base}{path}?exp={q['exp']}&sub={q['sub']}&sig={q['sig']}",
@@ -323,7 +324,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/media/{name}", tags=["stream"], include_in_schema=False)
     def media_file(name: str, exp: str, sub: str, sig: str, request: Request, db: DB):
         path = f"/media/{name}"
-        if not access.verify_signature(settings.signing_key, path, sub, exp, sig):
+        if not access.verify_signature(signing_key, path, sub, exp, sig):
             raise HTTPException(403, "invalid or expired signature")
         asset_id, _, ext = name.rpartition(".")
         a = db.get(VideoAsset, asset_id)
@@ -366,7 +367,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         ).all()
         for a, sf in assets:
             path = f"/files/{sf.id}"
-            q = access.sign(settings.signing_key, path, sub.id, ttl)
+            q = access.sign(signing_key, path, sub.id, ttl)
             files.append(S.ExportFile(source_file_id=sf.id, rel_path=sf.rel_path, size_bytes=sf.size_bytes,
                                       sha256=sf.sha256, camera=a.camera,
                                       url=f"{base}{path}?exp={q['exp']}&sub={q['sub']}&sig={q['sig']}"))
@@ -379,7 +380,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/files/{sfid}", tags=["access"], include_in_schema=False)
     def original_file(sfid: str, exp: str, sub: str, sig: str, request: Request, db: DB):
-        if not access.verify_signature(settings.signing_key, f"/files/{sfid}", sub, exp, sig):
+        if not access.verify_signature(signing_key, f"/files/{sfid}", sub, exp, sig):
             raise HTTPException(403, "invalid or expired signature")
         sf = db.get(SourceFile, sfid)
         if sf is None or sf.kind != "video":

@@ -49,7 +49,7 @@ def settings(synthetic, tmp_path):
     return Settings(
         video_root=synthetic / "videos", telemetry_root=synthetic / "telemetry",
         data_dir=tmp_path / "data", database_url=f"sqlite:///{(tmp_path / 'db.sqlite').as_posix()}",
-        derived_media=True, min_video_bytes=100, api_tokens="tok-alice=alice,tok-bob=bob", signing_key="test-key",
+        derived_media=True, min_video_bytes=100, api_tokens="tok-alice-0123456789ab=alice,tok-bob-0123456789abcd=bob", signing_key="test-key",
         _env_file=None,
     )
 

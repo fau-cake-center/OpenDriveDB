@@ -67,3 +67,10 @@ Desktop.ini
 *.ts
 *.parquet
 !tests/fixtures/**/*.parquet
+
+# Exports, inventories and agent-local settings
+/exports/
+*.zip
+*.db
+inventory*.csv
+.claude/settings.local.json

@@ -64,7 +64,7 @@ class Settings(BaseSettings):
         "", description="Dev auth provider: comma list of token=subject. Empty = no API access."
     )
     auth_provider: str = "static"
-    signing_key: str = Field("change-me-dev-only", description="HMAC key for signed media URLs")
+    signing_key: str = Field("", description="HMAC key for signed media URLs (>= 32 random chars); random per process if unset")
     signed_url_ttl_s: int = 900
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
 

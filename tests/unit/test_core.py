@@ -73,9 +73,21 @@ def test_signed_urls_expire_and_bind_subject():
 
 
 def test_static_token_provider():
-    p = access.StaticTokenProvider("t1=alice, t2=bob")
-    assert p.authenticate("Bearer t2").id == "bob"
+    t1, t2 = "a" * 20, "b" * 20
+    p = access.StaticTokenProvider(f"{t1}=alice, {t2}=bob, short=eve, dev-token-change-me-1234=mallory")
+    assert p.authenticate(f"Bearer {t2}").id == "bob"
     with pytest.raises(access.AuthError):
         p.authenticate("Bearer nope")
     with pytest.raises(access.AuthError):
         p.authenticate(None)
+    # weak and placeholder tokens are never accepted
+    for bad in ("short", "dev-token-change-me-1234"):
+        with pytest.raises(access.AuthError):
+            p.authenticate(f"Bearer {bad}")
+
+
+def test_placeholder_signing_key_is_replaced():
+    for weak in ("", "change-me", "change-me-dev-only", "too-short"):
+        assert access.effective_signing_key(weak) != weak
+    strong = "k" * 40
+    assert access.effective_signing_key(strong) == strong

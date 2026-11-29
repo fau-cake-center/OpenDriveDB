@@ -61,7 +61,7 @@ def test_api_end_to_end(ingested):
 
     settings, db, _ = ingested
     client = TestClient(create_app(settings))
-    H = {"Authorization": "Bearer tok-alice"}
+    H = {"Authorization": "Bearer tok-alice-0123456789ab"}
     assert client.get("/api/v1/recordings").status_code == 401
     page = client.get("/api/v1/recordings", headers=H).json()
     assert page["total"] == 6
